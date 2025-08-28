@@ -4,28 +4,36 @@ import * as Brightness from "expo-brightness";
 const clientToolsSchema = [
   {
     type: "function",
-    name: "getBatteryLevel",
-    description: "Gets the device battery level as decimal point percentage.",
+    function: {
+      name: "getBatteryLevel",
+      description:
+        "Gets the device battery level as decimal point percentage.",
+    },
   },
   {
     type: "function",
-    name: "changeBrightness",
-    description: "Changes the brightness of the device screen.",
-    parameters: {
-      type: "object",
-      properties: {
-        brightness: {
-          type: "number",
-          description:
-            "A number between 0 and 1, inclusive, representing the desired screen brightness.",
+    function: {
+      name: "changeBrightness",
+      description: "Changes the brightness of the device screen.",
+      parameters: {
+        type: "object",
+        properties: {
+          brightness: {
+            type: "number",
+            description:
+              "A number between 0 and 1, inclusive, representing the desired screen brightness.",
+          },
         },
+        required: ["brightness"],
       },
     },
   },
   {
     type: "function",
-    name: "flashScreen",
-    description: "Quickly flashes the screen on and off.",
+    function: {
+      name: "flashScreen",
+      description: "Quickly flashes the screen on and off.",
+    },
   },
 ];
 

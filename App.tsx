@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Button, SafeAreaView, StyleSheet, View, Text } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { supabase } from './utils/supabase';
 import { Audio } from 'expo-av';
 import InCallManager from 'react-native-incall-manager';
 import {
@@ -39,12 +38,6 @@ const App = () => {
   const isVoiceOnly = true;
 
   async function startSession() {
-    // Get an ephemeral key from the Supabase Edge Function:
-    const { data, error } = await supabase.functions.invoke('token');
-    if (error) throw error;
-    const EPHEMERAL_KEY = data.client_secret.value;
-    console.log('token response', EPHEMERAL_KEY);
-
     // Enable audio
     await Audio.setAudioModeAsync({ playsInSilentModeIOS: true });
     // Start InCallManager and force speaker
@@ -81,13 +74,11 @@ const App = () => {
     const offer = await pc.createOffer({});
     await pc.setLocalDescription(offer);
 
-    const baseUrl = 'https://api.openai.com/v1/realtime';
-    const model = 'gpt-4o-realtime-preview-2024-12-17';
-    const sdpResponse = await fetch(`${baseUrl}?model=${model}`, {
+    const backendUrl = process.env.EXPO_PUBLIC_BACKEND_URL || 'http://localhost:3000';
+    const sdpResponse = await fetch(`${backendUrl}/rtc`, {
       method: 'POST',
       body: offer.sdp,
       headers: {
-        Authorization: `Bearer ${EPHEMERAL_KEY}`,
         'Content-Type': 'application/sdp',
       },
     });
@@ -125,7 +116,9 @@ const App = () => {
       const event = {
         type: 'session.update',
         session: {
-          modalities: ['text', 'audio'],
+          type: 'realtime',
+          model: 'gpt-realtime',
+          output_modalities: ['audio', 'text'],
           instructions:
             'You are a helpful assistant. You have access to certain tools that allow you to check the user device battery level and change the display brightness. Use these tolls if the user asks about them. Otherwise, just answer the question.',
           // Provide the tools. Note they match the keys in the `clientTools` object above.
@@ -142,13 +135,45 @@ const App = () => {
         const data = JSON.parse(e.data);
         console.log('dataChannel message', data);
         setEvents((prev) => [data, ...prev]);
-        // Get transcript.
+        // Transcript updates
         if (data.type === 'response.audio_transcript.done') {
           setTranscript(data.transcript);
         }
-        // Handle function calls
+        // New API: handle function calls from response.done
+        if (data.type === 'response.done' && data.response?.output) {
+          try {
+            const outputs = data.response.output as any[];
+            for (const out of outputs) {
+              if (out.type === 'function_call') {
+                const functionName: keyof typeof clientTools = out.name;
+                const tool: any = clientTools[functionName];
+                if (tool !== undefined) {
+                  console.log(
+                    `Calling local function ${out.name} with ${out.arguments}`
+                  );
+                  const args = out.arguments ? JSON.parse(out.arguments) : {};
+                  const result = await tool(args);
+                  console.log('result', result);
+                  const event = {
+                    type: 'conversation.item.create',
+                    item: {
+                      type: 'function_call_output',
+                      call_id: out.call_id,
+                      output: JSON.stringify(result),
+                    },
+                  };
+                  dataChannel.send(JSON.stringify(event));
+                  dataChannel.send(JSON.stringify({ type: 'response.create' }));
+                }
+              }
+            }
+          } catch (err) {
+            console.warn('Failed to process response.done for function call', err);
+          }
+        }
+
+        // Back-compat: legacy streaming function call args
         if (data.type === 'response.function_call_arguments.done') {
-          // TODO: improve types.
           const functionName: keyof typeof clientTools = data.name;
           const tool: any = clientTools[functionName];
           if (tool !== undefined) {
@@ -158,22 +183,16 @@ const App = () => {
             const args = JSON.parse(data.arguments);
             const result = await tool(args);
             console.log('result', result);
-            // Let OpenAI know that the function has been called and share it's output
             const event = {
               type: 'conversation.item.create',
               item: {
                 type: 'function_call_output',
-                call_id: data.call_id, // call_id from the function_call message
-                output: JSON.stringify(result), // result of the function
+                call_id: data.call_id,
+                output: JSON.stringify(result),
               },
             };
             dataChannel.send(JSON.stringify(event));
-            // Force a response to the user
-            dataChannel.send(
-              JSON.stringify({
-                type: 'response.create',
-              })
-            );
+            dataChannel.send(JSON.stringify({ type: 'response.create' }));
           }
         }
       });
